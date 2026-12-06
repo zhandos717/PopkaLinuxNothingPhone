@@ -10,6 +10,7 @@
 #include <QSaveFile>
 #include <QQuickWindow>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTransform>
 #include <QtEndian>
 
@@ -450,8 +451,14 @@ void CameraDevice::Private::develop(std::vector<QByteArray> frames)
     const QString target = lastPath;
     if (target.isEmpty() || frames.empty())
         return;
-    const QString dir = QDir::tempPath() + "/naomi-burst-" + QFileInfo(target).completeBaseName();
-    QDir().mkpath(dir);
+    // личная папка сессии (0700), а не общий /tmp: имя там предсказуемо
+    QTemporaryDir tmp(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/naomi-burst-XXXXXX");
+    if (!tmp.isValid()) {
+        qWarning("naomi: камера: папка для серии не создалась");
+        return;
+    }
+    tmp.setAutoRemove(false);                 // папку удаляет rawpipe.py (--cleanup)
+    const QString dir = tmp.path();
     for (size_t k = 0; k < frames.size(); ++k) {
         QSaveFile out(dir + QString::asprintf("/frame-%02d.raw", int(k)));
         if (!out.open(QIODevice::WriteOnly) || out.write(frames[k]) != frames[k].size() || !out.commit()) {

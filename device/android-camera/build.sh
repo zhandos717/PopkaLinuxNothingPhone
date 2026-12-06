@@ -108,17 +108,21 @@ EOF
 deploy() {
     : "${NAOMI_SUDO:?нужен NAOMI_SUDO=пароль sudo на телефоне}"
     COPYFILE_DISABLE=1 tar -C "$OUT/overlay" -cf "$OUT/overlay.tar" vendor   # без ._* от macOS: они ломают VINTF
-    scp -q "$OUT/overlay.tar" "$HERE/patch-waydroid.py" "$PHONE:/tmp/"
+    # личный каталог (0700), а не общий /tmp: файлы оттуда выполняются и распаковываются от root
+    local tmp
+    tmp=$(ssh "$PHONE" 'mktemp -d')
+    scp -q "$OUT/overlay.tar" "$HERE/patch-waydroid.py" "$PHONE:$tmp/"
     printf '%s\n' "$NAOMI_SUDO" | ssh "$PHONE" "sudo -S -p '' sh -c '
         set -e
-        python3 /tmp/patch-waydroid.py
-        tar -C /var/lib/waydroid/overlay -xf /tmp/overlay.tar --no-same-owner
+        python3 $tmp/patch-waydroid.py
+        tar -C /var/lib/waydroid/overlay -xf $tmp/overlay.tar --no-same-owner
         chown -R root:root /var/lib/waydroid/overlay/vendor
         find /var/lib/waydroid/overlay/vendor -type d -exec chmod 755 {} +
         find /var/lib/waydroid/overlay/vendor -type f -exec chmod 644 {} +
         chmod 755 /var/lib/waydroid/overlay/vendor/bin/hw/* /var/lib/waydroid/overlay/vendor/bin/libcamera/*
         waydroid upgrade --offline >/dev/null
-        systemctl restart waydroid-container'"
+        systemctl restart waydroid-container
+        rm -rf $tmp'"
     echo "разложено; Android подхватит overlay при следующем запуске сессии"
 }
 
