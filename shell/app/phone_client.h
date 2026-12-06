@@ -52,6 +52,8 @@ class PhoneClient : public QObject
     Q_PROPERTY(QObject *battery READ battery CONSTANT)
     // заряд в коридоре по режиму (docs/NAOMID.md, «Заряд»): mode, state, stop/start, call("SetMode", ["dock"])
     Q_PROPERTY(QObject *charge READ charge CONSTANT)
+    // подсветка на спине: enabled, zones {camera|diagonal|ring|strip|dot: {mode, brightness}}; call("SetZone", ["ring", "on", 40])
+    Q_PROPERTY(QObject *glyph READ glyph CONSTANT)
     Q_PROPERTY(QObject *wifi READ wifi CONSTANT)
     // интернет по кабелю через приставку (docs/PI.md): dock — приставка на кабеле, enabled — разрешён, active — идёт
     Q_PROPERTY(QObject *cable READ cable CONSTANT)
@@ -69,6 +71,7 @@ public:
 
     QObject *battery() const { return m_battery; }
     QObject *charge() const { return m_charge; }
+    QObject *glyph() const { return m_glyph; }
     QObject *wifi() const { return m_wifi; }
     QObject *cable() const { return m_cable; }
     QObject *cell() const { return m_cell; }
@@ -86,9 +89,9 @@ signals:
     void availableChanged();
 
 private:
-    QList<BusMirror *> mirrors() const { return {m_battery, m_charge, m_wifi, m_cable, m_cell, m_audio, m_bluetooth, m_sensors, m_update}; }
+    QList<BusMirror *> mirrors() const { return {m_battery, m_charge, m_glyph, m_wifi, m_cable, m_cell, m_audio, m_bluetooth, m_sensors, m_update}; }
 
-    BusMirror *m_battery, *m_charge, *m_wifi, *m_cable, *m_cell, *m_audio, *m_bluetooth, *m_sensors, *m_update;
+    BusMirror *m_battery, *m_charge, *m_glyph, *m_wifi, *m_cable, *m_cell, *m_audio, *m_bluetooth, *m_sensors, *m_update;
     BusMirror *m_system;   // свойств нет — только вызовы: не слушает
     bool m_available = false;
 };

@@ -145,6 +145,8 @@ PhoneClient::PhoneClient()
                                         {"calibrate", true}, {"lowOff", true}, {"slow", false}, {"fullOnce", false},
                                         {"state", "battery"}, {"warm", false}, {"stop", 100}, {"start", 0},
                                         {"lastFull", 0LL}, {"nextCalibration", 0LL}}, {}, this))
+    , m_glyph(new BusMirror("Glyph", {{"available", false}, {"enabled", true}, {"plugged", false},
+                                      {"zones", QVariantMap()}}, {}, this))
     , m_wifi(new BusMirror("Wifi", {{"enabled", false}, {"state", "off"}, {"ssid", QString()}, {"strength", 0},
                                     {"networks", QVariantList()}}, {"Failed"}, this))
     , m_cable(new BusMirror("Cable", {{"dock", false}, {"enabled", true}, {"active", false}}, {}, this))

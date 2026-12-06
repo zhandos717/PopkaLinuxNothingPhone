@@ -4,6 +4,7 @@ add_executable(naomid main.cpp
     bus_object.cpp bus_object.h
     battery.cpp battery.h
     charge.cpp charge.h
+    glyph.cpp glyph.h
     wifi.cpp wifi.h
     cell.cpp cell.h
     audio.cpp audio.h

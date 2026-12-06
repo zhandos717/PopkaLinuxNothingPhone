@@ -113,6 +113,7 @@ Item {
         { id: "desk", icon: "desktop_windows", title: Lang.t("Рабочий стол", "Desktop") },
         { id: "browser", icon: "language", title: Lang.t("Браузер", "Browser") },
         { id: "battery", icon: "battery_5_bar", title: Lang.t("Батарея", "Battery") },
+        { id: "glyph", icon: "flare", title: Lang.t("Глиф", "Glyph") },
         { id: "system", icon: "memory", title: Lang.t("Система", "System") },
         { id: "about", icon: "smartphone", title: Lang.t("О телефоне", "About phone") }
     ]
@@ -128,6 +129,7 @@ Item {
         case "themes": return (rings ? Lang.t("кольца", "rings") : Lang.t("витрина", "showcase")) + (naomiWallpaper.current.toString() !== "" ? Lang.t(" · обои", " · wallpaper") : "")
         case "desk": return !naomiStream.enabled ? Lang.t("выкл", "off") : deskLive.length ? Lang.t("экранов: ", "screens: ") + deskLive.length : Lang.t("ждёт экран", "waiting for a screen")
         case "browser": return naomiWeb.shield ? Lang.t("без рекламы", "ads blocked") : Lang.t("с рекламой", "ads shown")
+        case "glyph": return !naomiPhone.glyph.available ? Lang.t("нет", "none") : !naomiPhone.glyph.enabled ? Lang.t("выкл", "off") : Lang.t("вкл", "on")
         case "battery": return sys.battery.present ? sys.battery.percent + "%" : "…"
         case "system": return naomiPhone.update.state === "reboot" ? Lang.t("перезагрузка", "reboot")
                             : naomiPhone.update.count > 0 ? Lang.t("обновлений: ", "updates: ") + naomiPhone.update.count
@@ -286,6 +288,7 @@ Item {
             onBackRequested: root.back()
         }
         SetBrowserPage { anchors.fill: parent; visible: root.shown === "browser"; onBackRequested: root.back() }
+        SetGlyphPage { anchors.fill: parent; visible: root.shown === "glyph"; onBackRequested: root.back() }
         SetBatteryPage {
             anchors.fill: parent
             visible: root.shown === "battery"
