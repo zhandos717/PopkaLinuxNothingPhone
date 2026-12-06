@@ -1,0 +1,13 @@
+service vendor.camera-provider-libcamera /vendor/bin/hw/android.hardware.camera.provider@2.4-service_64
+    interface android.hardware.camera.provider@2.4::ICameraProvider legacy/0
+    class hal
+    user cameraserver
+    group audio camera input drmrpc
+    ioprio rt 4
+    capabilities SYS_NICE
+    task_profiles CameraServiceCapacity MaxPerformance
+    setenv LIBCAMERA_IPA_MODULE_PATH /vendor/lib64/libcamera/ipa
+    setenv LIBCAMERA_IPA_PROXY_PATH /vendor/bin/libcamera
+    setenv LIBCAMERA_IPA_CONFIG_PATH /vendor/etc/libcamera/ipa
+    setenv LIBCAMERA_LOG_LEVELS *:INFO
+    setenv LIBCAMERA_LOG_FILE syslog
