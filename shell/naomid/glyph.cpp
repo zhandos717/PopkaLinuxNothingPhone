@@ -1,5 +1,7 @@
 #include "glyph.h"
 
+#include "charge.h"
+
 #include <QDir>
 #include <QFile>
 #include <QLoggingCategory>
@@ -89,8 +91,9 @@ int openGpioLine()
 
 } // namespace
 
-Glyph::Glyph(QObject *parent)
+Glyph::Glyph(const Charge *charge, QObject *parent)
     : BusObject("/org/naomi/Phone/Glyph", "org.naomi.Phone.Glyph", parent)
+    , m_charge(charge)
 {
     QSettings s(QLatin1String(STORE), QSettings::IniFormat);
     set("Enabled", s.value("enabled", true).toBool());
@@ -169,7 +172,9 @@ void Glyph::allOff()
 
 void Glyph::pollPlug()
 {
-    const bool now = readOnline("qcom-battmgr-usb") || readOnline("qcom-battmgr-wls");
+    // в holding и draining служба заряда выключает вход от кабеля, и online = 0, хотя кабель вставлен
+    const bool now = readOnline("qcom-battmgr-usb") || readOnline("qcom-battmgr-wls")
+                     || (m_charge && m_charge->state() != "battery");
     if (now != plugged()) {
         set("Plugged", now);
         restart();

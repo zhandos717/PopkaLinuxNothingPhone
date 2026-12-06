@@ -81,8 +81,15 @@ int main(int argc, char **argv)
         QtWebEngineQuick::initialize();
     }
 #endif
-    if (!qEnvironmentVariableIsSet("QT_QPA_EGLFS_KMS_CONFIG")) {
-        // eglfs_kms берёт режим панели только из этого файла: «WxH@Гц» выбирает 60, 90 или 120 из режимов DSI
+    // панель берёт частоту из параметра модуля при включении (правка ядра 0010): записать до первого кадра Qt
+    {
+        QFile panelHz("/sys/module/panel_visionox_rm692e5/parameters/refresh");
+        if (panelHz.open(QIODevice::WriteOnly))
+            panelHz.write(QByteArray::number(DisplayStats::savedPanelHz()));
+    }
+    // 120 Гц — режим панели по умолчанию, файл не нужен
+    if (!qEnvironmentVariableIsSet("QT_QPA_EGLFS_KMS_CONFIG") && DisplayStats::savedPanelHz() != 120) {
+        // eglfs_kms берёт режим панели только из этого файла: «WxH@Гц» выбирает 60 или 90 из режимов DSI
         QFile kms(qEnvironmentVariable("XDG_RUNTIME_DIR", "/tmp") + "/naomi-kms.json");
         if (kms.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             kms.write(QStringLiteral("{\"outputs\": [{\"name\": \"DSI1\", \"mode\": \"1080x2400@%1\"}]}\n")

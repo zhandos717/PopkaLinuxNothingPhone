@@ -19,6 +19,8 @@ install -D -m 644 "$HERE/naomi-update-check.service" /etc/systemd/system/naomi-u
 put 644 "$HERE/org.naomi.Phone.conf" /etc/dbus-1/system.d/org.naomi.Phone.conf
 put 644 "$HERE/naomid.service" /etc/systemd/system/naomid.service
 install -D -m 644 "$HERE/90-naomi-backlight.rules" /etc/udev/rules.d/90-naomi-backlight.rules
+install -D -m 644 "$HERE/90-naomi-panel.conf" /etc/tmpfiles.d/90-naomi-panel.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/90-naomi-panel.conf 2>/dev/null || true
 install -D -m 644 "$HERE/90-naomi-logind.conf" /etc/systemd/logind.conf.d/90-naomi.conf
 udevadm control --reload
 udevadm trigger --action=add --subsystem-match=backlight

@@ -6,3 +6,5 @@ CONFIG_NVMEM_SPMI_SDAM=y
 CONFIG_NVMEM_REBOOT_MODE=y
 # датчик основной задней камеры Sony IMX766: драйвера в ядре системы нет, его вводит 0006-imx766-sensor-driver.patch
 CONFIG_VIDEO_IMX766=m
+# resolve_btfids не собирается с заголовками edge (__u128, декабрь 2026); BTF нужен только для отладки BPF
+CONFIG_DEBUG_INFO_BTF=n

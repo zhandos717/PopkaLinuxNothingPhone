@@ -40,7 +40,7 @@ int main(int argc, char **argv)
     }
     Battery battery;
     Charge charge;
-    Glyph glyph;
+    Glyph glyph(&charge);
     Wifi wifi;
     Cell cell;
     Audio audio;

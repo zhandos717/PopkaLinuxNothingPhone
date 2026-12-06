@@ -13,6 +13,8 @@
 
 #include <array>
 
+class Charge;
+
 class Glyph : public BusObject
 {
     Q_OBJECT
@@ -24,7 +26,7 @@ class Glyph : public BusObject
     Q_PROPERTY(QVariantMap Zones READ zones)
 
 public:
-    explicit Glyph(QObject *parent = nullptr);
+    explicit Glyph(const Charge *charge, QObject *parent = nullptr);
     ~Glyph() override;
 
     bool available() const { return prop("Available").toBool(); }
@@ -54,6 +56,7 @@ private:
     void publishZones();
     void save();
 
+    const Charge *m_charge;
     int m_i2c = -1;
     int m_gpio = -1;
     std::array<int, 18> m_shown{};

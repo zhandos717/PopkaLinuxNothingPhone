@@ -1,8 +1,7 @@
-// Светящееся кольцо вокруг выреза фронтальной камеры: на зарядке — ровно дышит, при непрочитанных уведомлениях
-// (naomiNotify) — пульсирует чаще. Слой поверх всего, включая AOD. Место выреза и вкл/выкл — в Settings
+// Светящееся кольцо вокруг выреза фронтальной камеры: на зарядке горит цветом темы, при непрочитанных уведомлениях
+// (naomiNotify) — белым. Без анимации (см. glow). Слой поверх всего; в AOD не горит. Место выреза и вкл/выкл — в Settings
 // «cameraRing» (раздел «Глиф» в «Настройках»); x, y, r — в точках, подгонялись по телефону.
 import QtQuick
-import QtQuick.Effects
 import QtCore
 import Naomi.Ui
 
@@ -22,10 +21,15 @@ Item {
         property color tint: "#d8b25a"
     }
 
-    readonly property bool charging: naomiPhone.battery.charging === true
+    // на кабеле, даже когда naomid держит заряд (holding) или спускает его (draining): вход от кабеля тогда выключен,
+    // и батарея пишет «разряжается»
+    readonly property bool charging: naomiPhone.battery.charging === true || naomiPhone.charge.state !== "battery"
     readonly property bool notified: naomiNotify.unread > 0
-    readonly property bool lit: !Theme.ringCalibrate && ((cfg.onCharge && charging) || (cfg.onNotify && notified))
-    readonly property int period: notified && cfg.onNotify ? 1400 : 3200
+    // в AOD не горит: панель там обновляется частями, и пульсация поверх неё давала мерцающую полосу на высоте выреза
+    readonly property bool aod: naomiPower.aodAmount > 0 || naomiPower.dozing
+    readonly property bool lit: !Theme.ringCalibrate && !aod && ((cfg.onCharge && charging) || (cfg.onNotify && notified))
+    // уведомление — кольцо белое, только зарядка — цвета темы
+    readonly property color tone: notified && cfg.onNotify ? "#f2efe8" : cfg.tint
 
     // включил экран — уведомления увидены
     Connections {
@@ -37,23 +41,21 @@ Item {
         id: glow
         x: cfg.x - cfg.r - 12; y: cfg.y - cfg.r - 12
         width: 2 * (cfg.r + 12); height: width
-        opacity: 0
         visible: opacity > 0.01
 
-        Rectangle {
-            id: band
-            anchors.centerIn: parent
-            width: 2 * cfg.r; height: width
-            radius: width / 2
-            color: "transparent"
-            border.width: 2.5
-            border.color: cfg.tint
-            layer.enabled: true
-            layer.effect: MultiEffect {
-                blurEnabled: true
-                blur: 0.6
-                blurMax: 16
-                brightness: 0.15
+        // свечение — концентрические полупрозрачные кольца, без MultiEffect: размытие рисует во временный буфер,
+        // и в AOD на панель выходила полоса мусора на высоте выреза (снимок экрана её не показывал)
+        Repeater {
+            model: 5
+            Rectangle {
+                required property int index
+                anchors.centerIn: parent
+                width: 2 * cfg.r + 4 * index; height: width
+                radius: width / 2
+                color: "transparent"
+                border.width: 2.5
+                border.color: ring.tone
+                opacity: 0.32 / (1 + index * 1.4)
             }
         }
         Rectangle {   // тонкий чёткий край поверх свечения
@@ -62,17 +64,13 @@ Item {
             radius: width / 2
             color: "transparent"
             border.width: 1.2
-            border.color: Qt.lighter(cfg.tint, 1.25)
+            border.color: Qt.lighter(ring.tone, 1.25)
         }
 
-        SequentialAnimation on opacity {
-            running: ring.lit
-            loops: Animation.Infinite
-            NumberAnimation { to: 1; duration: ring.period / 2; easing.type: Easing.InOutSine }
-            NumberAnimation { to: 0.25; duration: ring.period / 2; easing.type: Easing.InOutSine }
-        }
+        // без анимации: любая перерисовка строк выреза каждый кадр ломала у панели полосу на их высоте (мусор
+        // во всю ширину, на тёмном фоне виден) — кольцо рисуется один раз и стоит
+        opacity: ring.lit || Theme.ringCalibrate ? 1 : 0
     }
-    onLitChanged: if (!lit) glow.opacity = Theme.ringCalibrate ? 1 : 0
 
     // подгонка: кольцо горит ровно, его тянут пальцем в любом месте экрана, размер — кнопками
     Rectangle {
@@ -80,7 +78,6 @@ Item {
         visible: Theme.ringCalibrate
         color: Qt.rgba(0, 0, 0, 0.55)
         z: -1
-        onVisibleChanged: glow.opacity = visible ? 1 : 0
         DragHandler {
             target: null
             property real x0

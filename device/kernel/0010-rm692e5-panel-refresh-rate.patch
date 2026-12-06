@@ -1,0 +1,51 @@
+From: zhandos717
+Date: Mon, 7 Dec 2026 00:10:00 +0500
+Subject: [PATCH] drm/panel: visionox-rm692e5: set the panel refresh rate for 60/90 Hz
+
+The driver offers 60, 90 and 120 Hz modes but always programmed the panel
+for 120 Hz (0xbd = 0x07). In the 60 and 90 Hz modes the panel read faster
+than frames arrived and showed a band of garbage at the top on every
+change. Take the rate from a module parameter, set by the compositor
+before the modeset; register values and delays from the vendor
+timing-switch commands.
+---
+--- a/drivers/gpu/drm/panel/panel-visionox-rm692e5.c
++++ b/drivers/gpu/drm/panel/panel-visionox-rm692e5.c
+@@ -20,6 +20,18 @@
+ #include <drm/drm_modes.h>
+ #include <drm/drm_panel.h>
+ #include <drm/drm_probe_helper.h>
++
++/*
++ * The panel scans at the rate set in register 0xbd (page 0x40): 0x00 — 60 Hz,
++ * 0x06 — 90 Hz, 0x07 — 120 Hz (vendor timing-switch commands). The driver
++ * offers all three modes, but always wrote 0x07: in the 60/90 Hz modes the
++ * panel kept reading at 120 Hz and showed garbage in the top rows whenever the
++ * picture changed. A panel has no way to learn the mode in prepare(), so the
++ * compositor sets the rate here before the modeset.
++ */
++static unsigned int refresh = 120;
++module_param(refresh, uint, 0644);
++MODULE_PARM_DESC(refresh, "panel refresh rate set on power-on: 60, 90 or 120");
+ 
+ struct visionox_rm692e5 {
+ 	struct drm_panel panel;
+@@ -58,8 +70,16 @@
+ 	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+ 
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xfe, 0x40);
+-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbd, 0x07);
+-	mipi_dsi_usleep_range(&dsi_ctx, 17000, 18000);
++	if (refresh == 60) {
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbd, 0x00);
++		mipi_dsi_usleep_range(&dsi_ctx, 34000, 35000);
++	} else if (refresh == 90) {
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbd, 0x06);
++		mipi_dsi_usleep_range(&dsi_ctx, 23000, 24000);
++	} else {
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbd, 0x07);
++		mipi_dsi_usleep_range(&dsi_ctx, 17000, 18000);
++	}
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xfe, 0xd2);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x50, 0x11);
+ 	mipi_dsi_dcs_set_display_brightness_multi(&dsi_ctx, 0x00ab);
