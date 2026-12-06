@@ -196,6 +196,24 @@ Item {
             }
         }
 
+        // основная ↔ сверхширокая
+        Item {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.top; anchors.bottomMargin: 14
+            width: 52; height: 52
+            visible: !naomiCamera.front && naomiCamera.backCount > 1
+            opacity: 1 - 0.4 * wideFlash.level
+            TapFlash { id: wideFlash }
+            Rectangle { anchors.fill: parent; radius: 26; color: "#1b1b18" }
+            Text {
+                anchors.centerIn: parent
+                text: naomiCamera.index === 1 ? "0.6×" : "1×"
+                font.pixelSize: 17; font.weight: Font.DemiBold
+                color: Theme.text
+            }
+            TapHandler { margin: 10; onTapped: { wideFlash.go(); naomiCamera.toggleWide() } }
+        }
+
         // смена камеры
         Item {
             anchors.verticalCenter: parent.verticalCenter

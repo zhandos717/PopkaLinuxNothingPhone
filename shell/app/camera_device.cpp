@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QImageWriter>
+#include <QProcess>
 #include <QSGSimpleTextureNode>
 #include <QSaveFile>
 #include <QQuickWindow>
@@ -26,6 +27,7 @@ using namespace libcamera;
 
 namespace {
 const qint64 kStillPixels = 16'500'000;  // кадр не крупнее этого: 50 Мп программная обработка тянет только 10 раз в секунду
+const int kBurst = 8;                     // RAW-кадров на снимок HDR+ (device/camera/rawpipe.py)
 const int kViewSide = 1000;              // видоискатель: короткая сторона картинки на экране — не меньше этого
 
 QString shotDir()
@@ -117,6 +119,13 @@ struct CameraDevice::Private {
     std::atomic<bool> running { false };
     int thin = 1;                    // видоискателю — каждая thin-я точка кадра по ширине и высоте
     std::atomic<bool> wantShot { false };
+    Stream *view = nullptr;
+    Stream *raw = nullptr;           // сырой поток рядом с видоискателем; нет — снимок без HDR+
+    QSize rawSize;
+    int rawStride = 0;
+    std::atomic<int> burstLeft { 0 };
+    std::vector<QByteArray> burst;   // только из потока libcamera, пока burstLeft > 0
+    QString lastPath;                // последний записанный снимок (поток m_jobs)
     std::atomic<bool> first { false };
 
     QMutex mutex;                    // кадр видоискателя
@@ -124,10 +133,12 @@ struct CameraDevice::Private {
     quint64 serial = 0;
 
     bool init();
-    bool open(int index);
+    bool open(int index, bool withRaw = true);
     void close(bool release);
     void done(Request *req);
     void save(QImage img);
+    void develop(std::vector<QByteArray> frames);
+    bool configure(bool withRaw);
     Size pick(const StreamConfiguration &sc, const PixelFormat &pf) const;
 };
 
@@ -173,7 +184,49 @@ Size CameraDevice::Private::pick(const StreamConfiguration &sc, const PixelForma
     return sc.size;
 }
 
-bool CameraDevice::Private::open(int index)
+bool CameraDevice::Private::configure(bool withRaw)
+{
+    config = withRaw ? camera->generateConfiguration({ StreamRole::Viewfinder, StreamRole::Raw })
+                     : camera->generateConfiguration({ StreamRole::Viewfinder });
+    if (!config || config->empty() || (withRaw && config->size() < 2)) {
+        if (!withRaw)
+            qWarning("naomi: камера не дала настроек");
+        return false;
+    }
+    StreamConfiguration &sc = config->at(0);
+    PixelFormat pf = sc.pixelFormat;
+    for (const PixelFormat &want : { formats::XRGB8888, formats::ARGB8888, formats::XBGR8888, formats::ABGR8888,
+                                     formats::BGR888, formats::RGB888 }) {
+        const auto all = sc.formats().pixelformats();
+        if (std::find(all.begin(), all.end(), want) != all.end()) { pf = want; break; }
+    }
+    sc.pixelFormat = pf;
+    sc.size = pick(sc, pf);
+    sc.bufferCount = 4;
+    if (withRaw) {
+        StreamConfiguration &rc = config->at(1);
+        rc.pixelFormat = formats::SRGGB10_CSI2P;
+        rc.bufferCount = 4;
+    }
+    const auto status = config->validate();
+    if (status == CameraConfiguration::Invalid
+        || (withRaw && config->at(1).pixelFormat != formats::SRGGB10_CSI2P)
+        || camera->configure(config.get()) < 0) {
+        qWarning(withRaw ? "naomi: камера: сырой поток рядом с видоискателем не дали, снимки без HDR+"
+                         : "naomi: камера не приняла настройки");
+        config.reset();
+        return false;
+    }
+    view = config->at(0).stream();
+    raw = withRaw ? config->at(1).stream() : nullptr;
+    if (raw) {
+        rawSize = QSize(int(config->at(1).size.width), int(config->at(1).size.height));
+        rawStride = int(config->at(1).stride);
+    }
+    return true;
+}
+
+bool CameraDevice::Private::open(int index, bool withRaw)
 {
     if (index < 0 || index >= int(cameras.size()))
         return false;
@@ -188,25 +241,9 @@ bool CameraDevice::Private::open(int index)
     } else {
         close(false);
     }
-    config = camera->generateConfiguration({ StreamRole::Viewfinder });
-    if (!config || config->empty()) {
-        qWarning("naomi: камера не дала настроек");
+    if (!(withRaw && configure(true)) && !configure(false))
         return false;
-    }
     StreamConfiguration &sc = config->at(0);
-    PixelFormat pf = sc.pixelFormat;
-    for (const PixelFormat &want : { formats::XRGB8888, formats::ARGB8888, formats::XBGR8888, formats::ABGR8888,
-                                     formats::BGR888, formats::RGB888 }) {
-        const auto all = sc.formats().pixelformats();
-        if (std::find(all.begin(), all.end(), want) != all.end()) { pf = want; break; }
-    }
-    sc.pixelFormat = pf;
-    sc.size = pick(sc, pf);
-    sc.bufferCount = 4;
-    if (config->validate() == CameraConfiguration::Invalid || camera->configure(config.get()) < 0) {
-        qWarning("naomi: камера не приняла настройки");
-        return false;
-    }
     format = imageFormat(sc.pixelFormat);
     if (format == QImage::Format_Invalid) {
         qWarning("naomi: камера: формат %s не понимаем", sc.pixelFormat.toString().c_str());
@@ -219,25 +256,40 @@ bool CameraDevice::Private::open(int index)
     // по часовой. Проверено владельцем 2 декабря 2026: с углом «как есть» обе камеры были вверх ногами.
     rotation = (360 - camera->properties().get(properties::Rotation).value_or(0) % 360) % 360;
 
-    Stream *stream = sc.stream();
     allocator = std::make_unique<FrameBufferAllocator>(camera);
-    if (allocator->allocate(stream) < 0) {
-        qWarning("naomi: камера: нет памяти под кадры");
-        return false;
-    }
-    for (const std::unique_ptr<FrameBuffer> &buf : allocator->buffers(stream)) {
-        const FrameBuffer::Plane &p = buf->planes()[0];
-        const size_t len = p.offset + p.length;
-        void *ptr = mmap(nullptr, len, PROT_READ, MAP_SHARED, p.fd.get(), 0);
-        if (ptr == MAP_FAILED) {
-            qWarning("naomi: камера: кадр не читается (mmap)");
+    for (Stream *stream : { view, raw }) {
+        if (!stream)
+            continue;
+        if (allocator->allocate(stream) < 0) {
+            // память для DMA общая (её держит и Waydroid): без сырого потока кадры видоискателя ещё влезают
+            if (raw) {
+                qWarning("naomi: камера: нет памяти под сырые кадры — снимки без HDR+");
+                close(false);
+                return open(index, false);
+            }
+            qWarning("naomi: камера: нет памяти под кадры");
             return false;
         }
-        maps[buf.get()] = { ptr, len };
-        std::unique_ptr<Request> req = camera->createRequest();
-        if (!req || req->addBuffer(stream, buf.get()) < 0)
-            return false;
-        requests.push_back(std::move(req));
+        const auto &bufs = allocator->buffers(stream);
+        for (size_t k = 0; k < bufs.size(); ++k) {
+            FrameBuffer *buf = bufs[k].get();
+            const FrameBuffer::Plane &p = buf->planes()[0];
+            const size_t len = p.offset + p.length;
+            void *ptr = mmap(nullptr, len, PROT_READ, MAP_SHARED, p.fd.get(), 0);
+            if (ptr == MAP_FAILED) {
+                qWarning("naomi: камера: кадр не читается (mmap)");
+                return false;
+            }
+            maps[buf] = { ptr, len };
+            if (stream == view) {
+                std::unique_ptr<Request> req = camera->createRequest();
+                if (!req || req->addBuffer(stream, buf) < 0)
+                    return false;
+                requests.push_back(std::move(req));
+            } else if (k < requests.size() && requests[k]->addBuffer(stream, buf) < 0) {
+                return false;
+            }
+        }
     }
     first = true;
     if (camera->start() < 0) {
@@ -247,8 +299,9 @@ bool CameraDevice::Private::open(int index)
     running = true;
     for (auto &req : requests)
         camera->queueRequest(req.get());
-    qInfo("naomi: камера: кадр %dx%d %s, видоискателю — каждая %d-я точка, поворот %d", size.width(), size.height(),
-          sc.pixelFormat.toString().c_str(), thin, rotation);
+    qInfo("naomi: камера: кадр %dx%d %s, видоискателю — каждая %d-я точка, поворот %d, сырой %dx%d", size.width(),
+          size.height(), sc.pixelFormat.toString().c_str(), thin, rotation, raw ? rawSize.width() : 0,
+          raw ? rawSize.height() : 0);
     return true;
 }
 
@@ -257,8 +310,13 @@ void CameraDevice::Private::close(bool release)
     if (camera && running.exchange(false))   // сначала флаг: обработчик кадра перестаёт возвращать буферы камере
         camera->stop();              // ждёт, пока доработают обработчики кадров
     requests.clear();
-    if (allocator && config && !config->empty() && config->at(0).stream())
-        allocator->free(config->at(0).stream());
+    if (allocator && config)
+        for (const StreamConfiguration &s : *config)
+            if (s.stream())
+                allocator->free(s.stream());
+    view = raw = nullptr;
+    burstLeft = 0;
+    burst.clear();
     allocator.reset();
     for (auto &m : maps)
         munmap(m.second.ptr, m.second.len);
@@ -276,7 +334,26 @@ void CameraDevice::Private::done(Request *req)
 {
     if (req->status() == Request::RequestCancelled)
         return;
-    const FrameBuffer *fb = req->buffers().begin()->second;
+    if (raw && burstLeft > 0) {
+        const auto rb = req->buffers().find(raw);
+        if (rb != req->buffers().end() && rb->second->metadata().status == FrameMetadata::FrameSuccess) {
+            const auto m = maps.find(rb->second);
+            if (m != maps.end()) {
+                const auto &plane = rb->second->planes()[0];
+                burst.emplace_back(static_cast<const char *>(m->second.ptr) + plane.offset,
+                                   qsizetype(rawStride) * rawSize.height());
+                if (--burstLeft == 0) {
+                    std::vector<QByteArray> frames;
+                    frames.swap(burst);
+                    q->m_jobs.start([this, frames = std::move(frames)]() mutable { develop(std::move(frames)); });
+                }
+            }
+        }
+    }
+    const auto vb = req->buffers().find(view);
+    if (vb == req->buffers().end())
+        return;
+    const FrameBuffer *fb = vb->second;
     const auto it = maps.find(fb);
     if (it == maps.end())
         return;
@@ -352,6 +429,7 @@ void CameraDevice::Private::save(QImage img)
     }
     if (!ok)
         qWarning("naomi: камера: снимок не записан (%s)", qPrintable(path));
+    lastPath = ok ? path : QString();
     dev->post([dev, ok, path] {
         dev->m_shooting = false;
         Q_EMIT dev->shootingChanged();
@@ -363,6 +441,34 @@ void CameraDevice::Private::save(QImage img)
             Q_EMIT dev->shotFailed();
         }
     });
+}
+
+// Серия RAW → HDR+ (поток m_jobs). Быстрый снимок из видоискателя уже записан в lastPath; rawpipe.py
+// в отдельном процессе складывает серию и заменяет этот файл, папку серии удаляет сам.
+void CameraDevice::Private::develop(std::vector<QByteArray> frames)
+{
+    const QString target = lastPath;
+    if (target.isEmpty() || frames.empty())
+        return;
+    const QString dir = QDir::tempPath() + "/naomi-burst-" + QFileInfo(target).completeBaseName();
+    QDir().mkpath(dir);
+    for (size_t k = 0; k < frames.size(); ++k) {
+        QSaveFile out(dir + QString::asprintf("/frame-%02d.raw", int(k)));
+        if (!out.open(QIODevice::WriteOnly) || out.write(frames[k]) != frames[k].size() || !out.commit()) {
+            qWarning("naomi: камера: серия не записана");
+            QDir(dir).removeRecursively();
+            return;
+        }
+    }
+    const QString script = QDir::homePath() + "/.local/share/naomi/camera/rawpipe.py";
+    const QStringList args { script, dir, target, "--size",
+                             QString::asprintf("%dx%d", rawSize.width(), rawSize.height()),
+                             "--stride", QString::number(rawStride), "--rotate", QString::number(rotation),
+                             "--cleanup" };
+    if (!QProcess::startDetached(QStringLiteral("nice"), QStringList { "-n", "10", "python3" } + args))
+        qWarning("naomi: камера: HDR+ не запустился");
+    else
+        qInfo("naomi: камера: HDR+ из %d кадров → %s", int(frames.size()), qPrintable(target));
 }
 
 CameraDevice::CameraDevice(QObject *parent) : QObject(parent), d(new Private)
@@ -405,12 +511,15 @@ void CameraDevice::setActive(bool on)
         const int index = m_index;
         m_jobs.start([this, index] {
             QString err;
-            int count = 0;
+            int count = 0, backCount = 0;
             bool front = false;
             if (!d->init() || d->cameras.empty()) {
                 err = QStringLiteral("none");
             } else {
                 count = int(d->cameras.size());
+                for (const auto &cam : d->cameras)
+                    if (cam->properties().get(properties::Location).value_or(-1) == properties::LocationBack)
+                        ++backCount;
                 const int i = std::min(index, count - 1);
                 front = d->cameras[i]->properties().get(properties::Location).value_or(-1)
                         == properties::LocationFront;
@@ -419,8 +528,10 @@ void CameraDevice::setActive(bool on)
                     err = QStringLiteral("fail");
                 }
             }
-            post([this, err, count, front] {
-                if (m_count != count) { m_count = count; Q_EMIT listChanged(); }
+            post([this, err, count, backCount, front] {
+                if (m_count != count || m_backCount != backCount) {
+                    m_count = count; m_backCount = backCount; Q_EMIT listChanged();
+                }
                 if (m_front != front) { m_front = front; Q_EMIT indexChanged(); }
                 if (!err.isEmpty() && m_wanted) { m_error = err; Q_EMIT errorChanged(); Q_EMIT activeChanged(); }
             });
@@ -444,6 +555,8 @@ void CameraDevice::shoot()
         return;
     m_shooting = true;
     Q_EMIT shootingChanged();
+    if (d->raw)
+        d->burstLeft = kBurst;
     d->wantShot = true;              // следующий же кадр камеры — целиком
 }
 
@@ -451,7 +564,27 @@ void CameraDevice::flip()
 {
     if (m_count < 2 || m_shooting)
         return;
-    m_index = (m_index + 1) % m_count;
+    if (m_index >= m_backCount)
+        switchTo(m_lastBack);
+    else if (m_backCount < m_count) {
+        m_lastBack = m_index;
+        switchTo(m_backCount);
+    } else
+        switchTo((m_index + 1) % m_count);
+}
+
+void CameraDevice::toggleWide()
+{
+    if (m_backCount < 2 || m_index >= m_backCount || m_shooting)
+        return;
+    switchTo(m_index == 0 ? 1 : 0);
+}
+
+void CameraDevice::switchTo(int index)
+{
+    if (index == m_index)
+        return;
+    m_index = index;
     Q_EMIT indexChanged();
     if (m_wanted) {                  // выключить и включить уже с другой
         setActive(false);

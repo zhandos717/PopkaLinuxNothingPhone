@@ -24,6 +24,7 @@ class CameraDevice : public QObject
     Q_PROPERTY(int count READ count NOTIFY listChanged)             // сколько камер нашлось
     Q_PROPERTY(int index READ index NOTIFY indexChanged)            // какая выбрана
     Q_PROPERTY(bool front READ front NOTIFY indexChanged)           // выбранная смотрит на владельца
+    Q_PROPERTY(int backCount READ backCount NOTIFY listChanged)     // задних камер; они идут первыми, основная — нулевая
     Q_PROPERTY(bool active READ active NOTIFY activeChanged)        // идут кадры
     Q_PROPERTY(bool starting READ starting NOTIFY activeChanged)    // просили включить, кадров ещё нет
     Q_PROPERTY(bool shooting READ shooting NOTIFY shootingChanged)  // снимок делается
@@ -39,6 +40,7 @@ public:
     int count() const { return m_count; }
     int index() const { return m_index; }
     bool front() const { return m_front; }
+    int backCount() const { return m_backCount; }
     bool active() const { return m_active; }
     bool starting() const { return m_wanted && !m_active && m_error.isEmpty(); }
     bool shooting() const { return m_shooting; }
@@ -49,7 +51,8 @@ public:
 
     Q_INVOKABLE void setActive(bool on);   // включить или выключить камеру
     Q_INVOKABLE void shoot();              // снять фото
-    Q_INVOKABLE void flip();               // следующая камера
+    Q_INVOKABLE void flip();               // задняя ↔ фронтальная
+    Q_INVOKABLE void toggleWide();         // основная ↔ сверхширокая
 
     QImage takeFrame(quint64 *serial);     // последний кадр видоискателя (для CameraView; из потока рисования)
 
@@ -66,11 +69,14 @@ signals:
     void shotFailed();
 
 private:
+    void switchTo(int index);
     struct Private;
     std::unique_ptr<Private> d;
     QThreadPool m_jobs;                    // один поток: всё, что трогает libcamera
     int m_count = 0;
     int m_index = 0;
+    int m_backCount = 0;
+    int m_lastBack = 0;
     bool m_front = false;
     bool m_active = false;
     bool m_wanted = false;
