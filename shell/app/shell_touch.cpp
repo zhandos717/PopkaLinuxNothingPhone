@@ -1,9 +1,14 @@
 #include "shell_touch.h"
 
+#include <QFile>
+#include <QGuiApplication>
+#include <QHash>
 #include <QSaveFile>
+#include <QScreen>
 #include <QTouchEvent>
 #include <QWaylandClient>
 #include <QWaylandSurface>
+#include <QWaylandView>
 #include <QtWaylandCompositor/private/qwaylandtouch_p.h>
 
 #include <qpa/qwindowsysteminterface_p.h>
@@ -79,9 +84,58 @@ void ShellTouch::sendFullTouchEvent(QWaylandSurface *surface, QTouchEvent *event
         wl_client_flush(surface->client()->client());
 }
 
-// как у QWaylandTouch, только время — события, а не пересылки
-uint ShellTouch::sendTouchPointEvent(QWaylandSurface *surface, int id, const QPointF &position, Qt::TouchPointState state)
+// Waydroid кладёт слои в точках вывода, а точку касания считает пикселями экрана Android: без пересчёта палец
+// попадал в 2,75 раза ближе к левому верхнему углу (замер 6 декабря 2026)
+static bool isAndroid(QWaylandSurface *surface)
 {
+    if (!surface || !surface->client())
+        return false;
+    static QHash<qint64, bool> known;
+    const qint64 pid = surface->client()->processId();
+    auto it = known.constFind(pid);
+    if (it == known.cend()) {
+        QFile f(QStringLiteral("/proc/%1/cgroup").arg(pid));
+        it = known.insert(pid, f.open(QIODevice::ReadOnly) && f.readAll().contains("lxc.payload.waydroid"));
+    }
+    return *it;
+}
+
+static qreal androidScale(QWaylandSurface *surface)
+{
+    return isAndroid(surface) ? qGuiApp->primaryScreen()->devicePixelRatio() : 1;
+}
+
+void ShellPointer::sendMouseMoveEvent(QWaylandView *view, const QPointF &localPos, const QPointF &outputSpacePos)
+{
+    if (view && isAndroid(view->surface()))
+        return;
+    QWaylandPointer::sendMouseMoveEvent(view, localPos, outputSpacePos);
+}
+
+uint ShellPointer::sendMousePressEvent(Qt::MouseButton button)
+{
+    if (mouseFocus() && isAndroid(mouseFocus()->surface()))
+        return 0;
+    return QWaylandPointer::sendMousePressEvent(button);
+}
+
+uint ShellPointer::sendMouseReleaseEvent(Qt::MouseButton button)
+{
+    if (mouseFocus() && isAndroid(mouseFocus()->surface()))
+        return 0;
+    return QWaylandPointer::sendMouseReleaseEvent(button);
+}
+
+void ShellPointer::sendMouseWheelEvent(Qt::Orientation orientation, int delta)
+{
+    if (!mouseFocus() || !isAndroid(mouseFocus()->surface()))
+        QWaylandPointer::sendMouseWheelEvent(orientation, delta);
+}
+
+// как у QWaylandTouch, только время — события, а не пересылки
+uint ShellTouch::sendTouchPointEvent(QWaylandSurface *surface, int id, const QPointF &point, Qt::TouchPointState state)
+{
+    const QPointF position = point * androidScale(surface);
     if (!m_eventTime || !surface)
         return QWaylandTouch::sendTouchPointEvent(surface, id, position, state);
     auto *d = static_cast<QWaylandTouchPrivate *>(QObjectPrivate::get(this));

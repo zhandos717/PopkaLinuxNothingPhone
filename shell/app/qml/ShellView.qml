@@ -65,7 +65,7 @@ Item {
     // программы — отдельные процессы: «Браузер» (apps/web, docs/WEB.md); telegram — официальный с Flathub (AppLauncher::launch) (AppLauncher::launch)
     readonly property var external: ["web", "telegram"]
     // чужие программы без своего «назад»: жест от левого края шлёт им Escape, а не закрывает
-    readonly property var escapeBack: ["telegram"]
+    readonly property var escapeBack: ["telegram", "android"]
     // страница открытой программы-страницы («Настройки», экран проекта) — ей жест «назад» (backKind …)
     readonly property var appPage: app === "settings" ? settingsLoader.item : app === "gallery" ? galleryLoader.item
                                  : app === "camera" ? cameraLoader.item : appLoader.item
@@ -184,10 +184,10 @@ Item {
     }
 
     // Main.qml: новое окно клиента. Программу узнаём по pid процесса.
-    function addWindow(toplevel, xdgSurface) {
+    function addWindow(toplevel, xdgSurface, known) {
         const pid = xdgSurface.surface.client.processId
-        const chain = naomiApps.ancestors(pid)
-        const name = Object.keys(running).find(n => chain.includes(running[n]))
+        const chain = known ? [] : naomiApps.ancestors(pid)
+        const name = known || Object.keys(running).find(n => chain.includes(running[n]))
         if (!name) {
             console.warn("naomi: окно неизвестного процесса", pid)
             return
@@ -261,6 +261,11 @@ Item {
         }
         if (name === "camera")
             cameraUsed = true
+        if (name === "android" && !drawn("android")) {
+            console.info("naomi: Android: окна нет — show-full-ui")
+            if (!naomiAndroid.open())
+                return
+        }
         if (external.includes(name) && running[name] === undefined) {
             const pid = naomiApps.launch(name)
             if (pid < 0)
@@ -284,7 +289,8 @@ Item {
     }
     function drawn(name) {          // у программы-процесса есть окно с картинкой
         const w = windows[name]
-        return w !== undefined && !!w.xdgSurface.surface && w.xdgSurface.surface.hasContent   // (процесс ушёл — поверхности нет)
+        // у Android своя картинка только в подповерхностях, у самого окна её нет
+        return w !== undefined && !!w.xdgSurface.surface && (name === "android" || w.xdgSurface.surface.hasContent)
     }
     // программа стала готова, пока ждали (окно ещё открывается — не трогать)
     function openWhenReady(name) {
@@ -493,7 +499,7 @@ Item {
         // пересчитывая (мышь — пересчитывая); при размере в точках палец попадал в 2,75 раза ближе к углу.
         ShellSurfaceItem {
             id: appSurface
-            visible: root.appWindow !== null && surface !== null && surface.hasContent
+            visible: root.appWindow !== null && surface !== null && (root.app === "android" || surface.hasContent)
             shellSurface: root.appWindow ? root.appWindow.xdgSurface : null
             // экран погашен — новые кадры программы не берём: оболочке нечего перерисовывать (Main.qml, WaylandOutput)
             bufferLocked: !naomiPower.displayOn
@@ -503,7 +509,8 @@ Item {
             y: root.appTop(root.app)
             width: surface ? surface.destinationSize.width : 0
             height: surface ? surface.destinationSize.height : 0
-            scale: 1 / naomiDensity
+            // Waydroid сам задаёт слоям размер в точках (wp_viewporter по размеру вывода) — второй раз не уменьшаем
+            scale: root.app === "android" ? 1 : 1 / naomiDensity
             transformOrigin: Item.TopLeft
             onSurfaceDestroyed: root.removeWindow(root.app)
             onVisibleChanged: if (visible) root.setAppActive(true)

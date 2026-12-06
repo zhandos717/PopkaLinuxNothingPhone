@@ -116,7 +116,7 @@ int main(int argc, char **argv)
         qWarning("naomi: org.naomi.Shell на сессионной шине не занять — видео в браузере не удержит экран");
     AppLauncher apps(waylandSocket, density);
     apps.setRefreshSource([&stats] { return stats.measuredHz(); });
-    AndroidStub android;
+    AndroidStub android(waylandSocket);
     ProjectFile project;
     WallpaperStore wallpaper;
     GalleryStore gallery;

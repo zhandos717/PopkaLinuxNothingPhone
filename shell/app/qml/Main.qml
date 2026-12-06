@@ -34,7 +34,10 @@ ShellCompositor {
         // окно Android (docs/ANDROID.md) — столу; окно программы стола (браузер) — столу, остальные — экрану телефона
         onToplevelCreated: (toplevel, xdgSurface) => {
             const pid = xdgSurface.surface.client.processId
-            if (naomiAndroid.isAndroid(pid))
+            console.info("naomi: новое окно, процесс", pid, naomiAndroid.isAndroid(pid) ? "(Android)" : "")
+            if (naomiAndroid.isAndroid(pid) && naomiAndroid.fullUi)
+                shell.addWindow(toplevel, xdgSurface, "android")
+            else if (naomiAndroid.isAndroid(pid))
                 naomiAndroid.window(toplevel, xdgSurface)
             else if (naomiApps.onDesk(pid))
                 naomiApps.deskWindow(toplevel, xdgSurface)

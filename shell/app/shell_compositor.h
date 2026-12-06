@@ -22,7 +22,8 @@ public:
 
 protected:
     void retainedSelectionReceived(QMimeData *mime) override;
-    QWaylandTouch *createTouchDevice(QWaylandSeat *seat) override;   // касания с настоящим временем (shell_touch.h)
+    QWaylandTouch *createTouchDevice(QWaylandSeat *seat) override;
+    QWaylandPointer *createPointerDevice(QWaylandSeat *seat) override;   // мимо окон Android (shell_touch.h)   // касания с настоящим временем (shell_touch.h)
 
 private:
     void shellClipboardChanged();

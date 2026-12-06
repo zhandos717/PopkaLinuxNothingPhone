@@ -7,6 +7,7 @@
 // запоминает прослойка shell/kmsflip/kmsflip.c (пункт 4), здесь оно находится по моменту чтения.
 #pragma once
 
+#include <QWaylandPointer>
 #include <QWaylandTouch>
 
 class ShellTouch : public QWaylandTouch
@@ -23,4 +24,18 @@ public:
 
 private:
     quint64 m_eventTime = 0;   // время события, которое сейчас пересылается; 0 — пересылка не от события
+};
+
+// Мышь мимо окон Android. Qt Quick делает из пальца ещё и наведение мыши; Android 13, пока мышь «активна»,
+// отбрасывает движения пальца («a pointer for a different device is already active»): тапы проходили, свайпы — нет.
+// Настоящей мыши у телефона нет — Android мышиных событий не получает вовсе (и его подповерхности тоже)
+class ShellPointer : public QWaylandPointer
+{
+    Q_OBJECT
+public:
+    using QWaylandPointer::QWaylandPointer;
+    uint sendMousePressEvent(Qt::MouseButton button) override;
+    uint sendMouseReleaseEvent(Qt::MouseButton button) override;
+    void sendMouseMoveEvent(QWaylandView *view, const QPointF &localPos, const QPointF &outputSpacePos) override;
+    void sendMouseWheelEvent(Qt::Orientation orientation, int delta) override;
 };

@@ -84,3 +84,8 @@ QWaylandTouch *ShellCompositor::createTouchDevice(QWaylandSeat *seat)
 {
     return new ShellTouch(seat);
 }
+
+QWaylandPointer *ShellCompositor::createPointerDevice(QWaylandSeat *seat)
+{
+    return new ShellPointer(seat);
+}
