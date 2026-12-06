@@ -1,5 +1,5 @@
 diff --git a/src/android/camera_capabilities.cpp b/src/android/camera_capabilities.cpp
-index 00976f9..d6599bd 100644
+index 00976f9..9e7cc82 100644
 --- a/src/android/camera_capabilities.cpp
 +++ b/src/android/camera_capabilities.cpp
 @@ -443,6 +443,10 @@ CameraCapabilities::initializeYUVResolutions(const PixelFormat &pixelFormat,
@@ -13,7 +13,35 @@ index 00976f9..d6599bd 100644
  		cfg.pixelFormat = pixelFormat;
  		cfg.size = res;
  
-@@ -1349,7 +1353,8 @@ int CameraCapabilities::initializeStaticMetadata()
+@@ -963,9 +967,17 @@ int CameraCapabilities::initializeStaticMetadata()
+ 	staticMetadata_->addEntry(ANDROID_CONTROL_AE_COMPENSATION_STEP,
+ 				  aeCompensationStep);
+ 
++	/* Contrast autofocus of the software ISP (patch 0101): continuous or manual lens position */
++	const bool hasAf = camera_->controls().count(&controls::AfMode) &&
++			   camera_->controls().count(&controls::LensPosition);
+ 	std::vector<uint8_t> availableAfModes = {
+ 		ANDROID_CONTROL_AF_MODE_OFF,
+ 	};
++	if (hasAf) {
++		availableAfModes.push_back(ANDROID_CONTROL_AF_MODE_AUTO);
++		availableAfModes.push_back(ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO);
++		availableAfModes.push_back(ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE);
++	}
+ 	staticMetadata_->addEntry(ANDROID_CONTROL_AF_AVAILABLE_MODES,
+ 				  availableAfModes);
+ 
+@@ -1285,7 +1297,8 @@ int CameraCapabilities::initializeStaticMetadata()
+ 	staticMetadata_->addEntry(ANDROID_LENS_INFO_HYPERFOCAL_DISTANCE,
+ 				  hypeFocalDistance);
+ 
+-	float minFocusDistance = 0;
++	/* LensPosition 0..1 is reported as 0..10 dioptres (closest focus 10 cm) */
++	float minFocusDistance = camera_->controls().count(&controls::LensPosition) ? 10.0f : 0.0f;
+ 	staticMetadata_->addEntry(ANDROID_LENS_INFO_MINIMUM_FOCUS_DISTANCE,
+ 				  minFocusDistance);
+ 
+@@ -1349,7 +1362,8 @@ int CameraCapabilities::initializeStaticMetadata()
  		unsigned int fps =
  			static_cast<unsigned int>(floor(1e9 / entry.minFrameDurationNsec));
  
@@ -23,7 +51,7 @@ index 00976f9..d6599bd 100644
  			continue;
  
  		/*
-@@ -1394,7 +1399,7 @@ int CameraCapabilities::initializeStaticMetadata()
+@@ -1394,7 +1408,7 @@ int CameraCapabilities::initializeStaticMetadata()
  	 * as the camera service expects the camera maximum frame duration to be
  	 * smaller than 10^9 / minFps.
  	 */
@@ -32,8 +60,19 @@ index 00976f9..d6599bd 100644
  	int32_t availableAeFpsTarget[] = {
  		minFps, maxYUVFps, maxYUVFps, maxYUVFps,
  	};
+@@ -1568,7 +1582,9 @@ std::unique_ptr<CameraMetadata> CameraCapabilities::requestTemplatePreview() con
+ 	requestTemplate->addEntry(ANDROID_CONTROL_AE_ANTIBANDING_MODE,
+ 				  aeAntibandingMode);
+ 
+-	uint8_t afMode = ANDROID_CONTROL_AF_MODE_OFF;
++	uint8_t afMode = camera_->controls().count(&controls::AfMode)
++		       ? ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE
++		       : ANDROID_CONTROL_AF_MODE_OFF;
+ 	requestTemplate->addEntry(ANDROID_CONTROL_AF_MODE, afMode);
+ 
+ 	uint8_t afTrigger = ANDROID_CONTROL_AF_TRIGGER_IDLE;
 diff --git a/src/android/camera_device.cpp b/src/android/camera_device.cpp
-index 74981af..f1dd4b1 100644
+index 74981af..56b1188 100644
 --- a/src/android/camera_device.cpp
 +++ b/src/android/camera_device.cpp
 @@ -25,6 +25,8 @@
@@ -154,6 +193,77 @@ index 74981af..f1dd4b1 100644
  	case CameraConfiguration::Invalid:
  		LOG(HAL, Info) << "Camera configuration invalid";
  		return -EINVAL;
+@@ -814,6 +887,19 @@ int CameraDevice::processControls(Camera3RequestDescriptor *descriptor)
+ 		controls.set(controls::ScalerCrop, cropRegion);
+ 	}
+ 
++	if (camera_->controls().count(&controls::AfMode) &&
++	    settings.getEntry(ANDROID_CONTROL_AF_MODE, &entry)) {
++		if (entry.data.u8[0] == ANDROID_CONTROL_AF_MODE_OFF) {
++			controls.set(controls::AfMode, controls::AfModeManual);
++			camera_metadata_ro_entry_t dist;
++			if (settings.getEntry(ANDROID_LENS_FOCUS_DISTANCE, &dist))
++				controls.set(controls::LensPosition,
++					     std::clamp(dist.data.f[0] / 10.0f, 0.0f, 1.0f));
++		} else {
++			controls.set(controls::AfMode, controls::AfModeContinuous);
++		}
++	}
++
+ 	if (settings.getEntry(ANDROID_STATISTICS_FACE_DETECT_MODE, &entry)) {
+ 		const uint8_t *data = entry.data.u8;
+ 		controls.set(controls::draft::FaceDetectMode, data[0]);
+@@ -1491,14 +1577,33 @@ CameraDevice::getResultMetadata(const Camera3RequestDescriptor &descriptor) cons
+ 	value = ANDROID_CONTROL_AE_STATE_CONVERGED;
+ 	resultMetadata->addEntry(ANDROID_CONTROL_AE_STATE, value);
+ 
+-	value = ANDROID_CONTROL_AF_MODE_OFF;
+-	resultMetadata->addEntry(ANDROID_CONTROL_AF_MODE, value);
+-
+-	value = ANDROID_CONTROL_AF_STATE_INACTIVE;
++	/*
++	 * The contrast autofocus runs on its own and reports no state: a
++	 * trigger is answered as locked at once so that apps do not wait for
++	 * it, and continuous modes are reported as passively focused.
++	 */
++	found = settings.getEntry(ANDROID_CONTROL_AF_MODE, &entry);
++	const uint8_t afMode = found ? *entry.data.u8 : (uint8_t)ANDROID_CONTROL_AF_MODE_OFF;
++	resultMetadata->addEntry(ANDROID_CONTROL_AF_MODE, afMode);
++
++	found = settings.getEntry(ANDROID_CONTROL_AF_TRIGGER, &entry);
++	const uint8_t afTrigger = found ? *entry.data.u8 : (uint8_t)ANDROID_CONTROL_AF_TRIGGER_IDLE;
++	if (afTrigger == ANDROID_CONTROL_AF_TRIGGER_START)
++		afLocked_ = true;
++	else if (afTrigger == ANDROID_CONTROL_AF_TRIGGER_CANCEL)
++		afLocked_ = false;
++
++	if (afMode == ANDROID_CONTROL_AF_MODE_OFF)
++		value = ANDROID_CONTROL_AF_STATE_INACTIVE;
++	else if (afLocked_)
++		value = ANDROID_CONTROL_AF_STATE_FOCUSED_LOCKED;
++	else if (afMode == ANDROID_CONTROL_AF_MODE_AUTO)
++		value = ANDROID_CONTROL_AF_STATE_INACTIVE;
++	else
++		value = ANDROID_CONTROL_AF_STATE_PASSIVE_FOCUSED;
+ 	resultMetadata->addEntry(ANDROID_CONTROL_AF_STATE, value);
+ 
+-	value = ANDROID_CONTROL_AF_TRIGGER_IDLE;
+-	resultMetadata->addEntry(ANDROID_CONTROL_AF_TRIGGER, value);
++	resultMetadata->addEntry(ANDROID_CONTROL_AF_TRIGGER, afTrigger);
+ 
+ 	value = ANDROID_CONTROL_AWB_MODE_AUTO;
+ 	resultMetadata->addEntry(ANDROID_CONTROL_AWB_MODE, value);
+diff --git a/src/android/camera_device.h b/src/android/camera_device.h
+index 194ca30..d2d266f 100644
+--- a/src/android/camera_device.h
++++ b/src/android/camera_device.h
+@@ -128,4 +128,6 @@ private:
+ 	int orientation_;
+ 
+ 	CameraMetadata lastSettings_;
++
++	mutable bool afLocked_ = false; /* AF trigger answered as locked until cancelled */
+ };
 diff --git a/src/android/camera_stream.cpp b/src/android/camera_stream.cpp
 index 7da01dc..e23d5e8 100644
 --- a/src/android/camera_stream.cpp
