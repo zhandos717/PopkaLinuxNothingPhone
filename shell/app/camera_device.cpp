@@ -6,6 +6,8 @@
 #include <QFileInfo>
 #include <QImageWriter>
 #include <QProcess>
+#include <QThread>
+#include <QFile>
 #include <QSGSimpleTextureNode>
 #include <QSaveFile>
 #include <QQuickWindow>
@@ -140,8 +142,33 @@ struct CameraDevice::Private {
     void save(QImage img);
     void develop(std::vector<QByteArray> frames);
     bool configure(bool withRaw);
+    bool reclaimFromAndroid();
     Size pick(const StreamConfiguration &sc, const PixelFormat &pf) const;
 };
+
+// Камеры держит Android (Waydroid, docs/ANDROID-CAMERA.md): его камерное приложение не знает, что окно Android
+// спрятано, и не отпускает их — граф media занят, libcamera оболочки камер не видит. Рабочий стол Android на
+// передний план — приложение уходит в фон и, как положено, закрывает камеру; список камер — заново.
+bool CameraDevice::Private::reclaimFromAndroid()
+{
+    if (!QFile::exists(QStringLiteral("/var/lib/waydroid/waydroid.cfg")))
+        return false;
+    QProcess status;
+    status.start(QStringLiteral("/usr/bin/waydroid"), { QStringLiteral("status") });
+    if (!status.waitForFinished(5000) || !status.readAllStandardOutput().contains("RUNNING"))
+        return false;                        // Android не запущен — не будить его
+    QProcess p;
+    p.start(QStringLiteral("/usr/bin/waydroid"),
+            { QStringLiteral("app"), QStringLiteral("launch"), QStringLiteral("com.android.launcher3") });
+    if (!p.waitForFinished(5000) || p.exitCode() != 0)
+        return false;
+    qInfo("naomi: камера: занята Android — отправил его на рабочий стол");
+    QThread::msleep(1500);
+    close(true);
+    cameras.clear();
+    manager.reset();
+    return true;
+}
 
 bool CameraDevice::Private::init()
 {
@@ -520,7 +547,10 @@ void CameraDevice::setActive(bool on)
             QString err;
             int count = 0, backCount = 0;
             bool front = false;
-            if (!d->init() || d->cameras.empty()) {
+            bool ok = d->init() && !d->cameras.empty();
+            if (!ok && d->reclaimFromAndroid())
+                ok = d->init() && !d->cameras.empty();
+            if (!ok) {
                 err = QStringLiteral("none");
             } else {
                 count = int(d->cameras.size());
@@ -530,7 +560,8 @@ void CameraDevice::setActive(bool on)
                 const int i = std::min(index, count - 1);
                 front = d->cameras[i]->properties().get(properties::Location).value_or(-1)
                         == properties::LocationFront;
-                if (!d->open(i)) {
+                if (!d->open(i) && !(d->reclaimFromAndroid() && d->init() && i < int(d->cameras.size()) &&
+                                     d->open(i))) {
                     d->close(true);
                     err = QStringLiteral("fail");
                 }
