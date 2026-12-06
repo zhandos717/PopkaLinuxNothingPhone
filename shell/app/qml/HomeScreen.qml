@@ -27,6 +27,7 @@ Item {
         { app: "camera",   title: Lang.t("Камера", "Camera"),      sub: "",            icon: "photo_camera" },
         { app: "gallery",  title: Lang.t("Галерея", "Gallery"),    sub: "",            icon: "photo_library" },
         { app: "web",      title: Lang.t("Браузер", "Browser"),    sub: "",            icon: "language" },
+        { app: "telegram", title: "Telegram",                       sub: "",            icon: "send" },
         { app: "settings", title: Lang.t("Настройки", "Settings"), sub: "",            icon: "settings" }
     ]
 

@@ -2,6 +2,7 @@
 // раскрытая — толще. Ниже список зон: касание строки раскрывает её на месте (режим, яркость) и мигает зоной на телефоне.
 import QtQuick
 import QtQuick.Shapes
+import QtCore
 import Naomi.Ui
 
 SetPage {
@@ -159,4 +160,32 @@ SetPage {
         }
     }
     Timer { id: flash; interval: 300; onTriggered: if (page.zone !== "") page.g.call("Flash", [page.zone]) }
+
+    Settings {   // те же ключи читает CameraRing.qml
+        id: ringCfg
+        location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/naomi/camera-ring.ini"
+        category: "cameraRing"
+        property bool onCharge: true
+        property bool onNotify: true
+    }
+    Item { width: 1; height: 24 }
+    SetSwitchRow {
+        title: Lang.t("Кольцо у камеры: зарядка", "Camera ring: charging")
+        sub: Lang.t("светится вокруг фронтальной камеры", "glows around the front camera")
+        on: ringCfg.onCharge
+        onToggled: ringCfg.onCharge = !ringCfg.onCharge
+    }
+    SetSwitchRow {
+        title: Lang.t("Кольцо у камеры: уведомления", "Camera ring: notifications")
+        sub: naomiNotify.unread > 0 ? Lang.t("непрочитанных: ", "unread: ") + naomiNotify.unread
+                                    : Lang.t("пульсирует, пока не включите экран", "pulses until you turn the screen on")
+        on: ringCfg.onNotify
+        onToggled: ringCfg.onNotify = !ringCfg.onNotify
+    }
+    SetRow {
+        width: parent.width
+        icon: "open_with"
+        title: Lang.t("Подогнать кольцо к камере", "Fit the ring to the camera")
+        onOpened: Theme.ringCalibrate = true
+    }
 }

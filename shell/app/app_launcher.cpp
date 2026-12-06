@@ -1,5 +1,7 @@
 #include "app_launcher.h"
 
+#include <QHash>
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -8,6 +10,7 @@
 #include <QSettings>
 #include <QTimer>
 #include <QWaylandCompositor>
+#include <QWaylandKeyboard>
 #include <QWaylandClient>
 #include <QWaylandSeat>
 #include <QWaylandSurface>
@@ -239,7 +242,29 @@ void AppLauncher::pause(qint64 pid, bool on)
 
 qint64 AppLauncher::launch(const QString &app, double scale, const QStringList &args)
 {
+    // программы не из оболочки: команда целиком; окно у них открывает потомок (flatpak → bwrap → программа)
+    static const QHash<QString, QStringList> system = {
+        {"telegram", {"/usr/bin/flatpak", "run", "--env=QT_WAYLAND_DISABLE_WINDOWDECORATION=1", "org.telegram.desktop"}}};
+    const QStringList cmd = system.value(app);
+    if (!cmd.isEmpty())
+        return run(app, cmd.first(), scale, cmd.mid(1) + args);
     return run(app, m_appsDir + "/" + app + "/naomi-" + app, scale, args);
+}
+
+QVariantList AppLauncher::ancestors(qint64 pid) const
+{
+    QVariantList out;
+    for (int depth = 0; pid > 1 && depth < 16; ++depth) {
+        out << pid;
+        QFile stat(QStringLiteral("/proc/%1/stat").arg(pid));
+        if (!stat.open(QIODevice::ReadOnly))
+            break;
+        const QByteArray line = stat.readAll();
+        // после «(имя)» идут состояние и ppid; имя может содержать пробелы и скобки — берём последнюю «)»
+        const QList<QByteArray> rest = line.mid(line.lastIndexOf(')') + 2).split(' ');
+        pid = rest.size() > 1 ? rest.at(1).toLongLong() : 0;
+    }
+    return out;
 }
 
 qint64 AppLauncher::run(const QString &app, const QString &program, double scale, const QStringList &args,
@@ -334,6 +359,20 @@ qint64 AppLauncher::run(const QString &app, const QString &program, double scale
     });
     qCInfo(lcApps, "%s запущена: pid %lld", qPrintable(app), pid);
     return pid;
+}
+
+void AppLauncher::sendEscape(QObject *surfaceObject)
+{
+    auto *surface = qobject_cast<QWaylandSurface *>(surfaceObject);
+    QWaylandSeat *seat = m_compositor ? m_compositor->defaultSeat() : nullptr;
+    QWaylandKeyboard *keyboard = seat ? seat->keyboard() : nullptr;
+    if (!surface || !keyboard)
+        return;
+    if (seat->keyboardFocus() != surface)
+        seat->setKeyboardFocus(surface);
+    constexpr uint escape = 1 + 8;   // KEY_ESC в коде клавиши Wayland (evdev + 8)
+    keyboard->sendKeyPressEvent(escape);
+    keyboard->sendKeyReleaseEvent(escape);
 }
 
 // Фокус клавиатуры у окна стола (браузер) не трогаем: экран телефона гаснет и уходит домой сам по себе, а на

@@ -62,7 +62,10 @@ Item {
     property bool hudOn: false              // HUD разработчика — включается в «Настройки» → «Система»
     property date now: new Date()
 
-    readonly property var external: ["web"]   // программы — отдельные процессы: «Браузер» (apps/web, docs/WEB.md)
+    // программы — отдельные процессы: «Браузер» (apps/web, docs/WEB.md); telegram — официальный с Flathub (AppLauncher::launch) (AppLauncher::launch)
+    readonly property var external: ["web", "telegram"]
+    // чужие программы без своего «назад»: жест от левого края шлёт им Escape, а не закрывает
+    readonly property var escapeBack: ["telegram"]
     // страница открытой программы-страницы («Настройки», экран проекта) — ей жест «назад» (backKind …)
     readonly property var appPage: app === "settings" ? settingsLoader.item : app === "gallery" ? galleryLoader.item
                                  : app === "camera" ? cameraLoader.item : appLoader.item
@@ -183,7 +186,8 @@ Item {
     // Main.qml: новое окно клиента. Программу узнаём по pid процесса.
     function addWindow(toplevel, xdgSurface) {
         const pid = xdgSurface.surface.client.processId
-        const name = Object.keys(running).find(n => running[n] === pid)
+        const chain = naomiApps.ancestors(pid)
+        const name = Object.keys(running).find(n => chain.includes(running[n]))
         if (!name) {
             console.warn("naomi: окно неизвестного процесса", pid)
             return
@@ -602,7 +606,7 @@ Item {
         DragHandler {
             target: null
             yAxis.enabled: false
-            property string kind: ""   // keyboard, sheet, page, app; "" — жест ничей
+            property string kind: ""   // keyboard, sheet, page, escape, app; "" — жест ничей
             property real tx0: 0
             property real dx: 0        // по ходу: к onActiveChanged(false) Qt сдвиг уже обнулил
             property real vx: 0
@@ -610,7 +614,8 @@ Item {
                 if (active) {
                     tx0 = centroid.scenePosition.x; dx = 0; vx = 0
                     const page = root.appPage
-                    kind = root.keyboardUp ? "keyboard" : page && page.backKind ? page.backKind() : ""
+                    kind = root.keyboardUp ? "keyboard" : page && page.backKind ? page.backKind()
+                         : root.escapeBack.includes(root.app) && root.appWindow ? "escape" : ""
                     if (kind === "page") page.backBegin()
                     else if (kind === "") kind = root.appGestureBegin(false) ? "app" : ""
                     return
@@ -618,6 +623,7 @@ Item {
                 const go = vx > 650 || (vx > -650 && dx >= 13)
                 if (kind === "keyboard") { if (go) Qt.inputMethod.hide() }
                 else if (kind === "sheet") { if (go) root.appPage.back() }
+                else if (kind === "escape") { if (go) naomiApps.sendEscape(root.appWindow.xdgSurface.surface) }
                 else if (kind === "page") root.appPage.backEnd(vx)
                 else if (kind === "app") root.appGestureEnd(false, -vx)
                 kind = ""
@@ -682,4 +688,7 @@ Item {
         width: 1; height: 1; opacity: 0.02
         RotationAnimation on rotation { running: naomiDisplay.spin; loops: Animation.Infinite; from: 0; to: 360; duration: 1000 }
     }
+
+    // кольцо у фронтальной камеры: зарядка и уведомления (CameraRing.qml) — поверх всего, и AOD тоже
+    CameraRing {}
 }

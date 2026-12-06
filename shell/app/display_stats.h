@@ -27,6 +27,8 @@ class DisplayStats : public QObject
     // кадр, который рисует Qt, в пикселях: меньше панели — его растягивает дисплей (docs/DISPLAY.md)
     Q_PROPERTY(QSize renderSize READ renderSize CONSTANT)
     Q_PROPERTY(QSize panelSize READ panelSize CONSTANT)
+    // частота, с которой eglfs_kms включил панель (60 / 90 / 120); смена — перезапуск оболочки
+    Q_PROPERTY(int panelHz READ panelHz CONSTANT)
 
 public:
     explicit DisplayStats(QObject *parent = nullptr);
@@ -50,10 +52,13 @@ public:
     Q_INVOKABLE bool setRefresh(int hz);
     // ширина кадра (1080 — во всю панель, 720 — 720 × 1560): запомнить и перезапустить оболочку
     Q_INVOKABLE void setRenderWidth(int width);
+    Q_INVOKABLE void setPanelHz(int hz);
+    int panelHz() const { return savedPanelHz(); }
     void setActive(bool on);   // экран выключен — не опрашивать (иначе интерфейс перерисовывается)
 
     // выбор из «Настроек» (display/render в shell.conf); до QGuiApplication — его читает main()
     static int savedRenderWidth();
+    static int savedPanelHz();
 
 signals:
     void changed();

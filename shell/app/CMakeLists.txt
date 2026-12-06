@@ -1,6 +1,7 @@
 # naomi-shell — оболочка НаомиФона. QML лежит рядом с программой (qml/), правится без сборки C++.
 if(NAOMI_MAINLINE)
 add_executable(naomi-shell main_mainline.cpp mainline_stubs.h
+    notify_server.cpp notify_server.h
     display_stats.cpp display_stats.h
     frame_meter.cpp frame_meter.h
     motion_hold.cpp motion_hold.h

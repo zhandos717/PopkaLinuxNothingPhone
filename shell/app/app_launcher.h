@@ -17,6 +17,7 @@
 #include <QProcessEnvironment>
 #include <QSet>
 #include <QStringList>
+#include <QVariantList>
 
 class QProcess;
 class QWaylandCompositor;
@@ -49,6 +50,8 @@ public:
     // метке NAOMI_DESK_APP в окружении, её получают все процессы программы стола. У Chromium (Electron) метки в
     // /proc/pid/environ нет — он пишет туда имя процесса, — его окно узнаётся только по pid
     Q_INVOKABLE QString deskApp(qint64 pid) const;
+    // pid и его предки до init: окно программы из flatpak открывает не тот процесс, что запустили
+    Q_INVOKABLE QVariantList ancestors(qint64 pid) const;
     Q_INVOKABLE void stop(qint64 pid);   // закрыть мягко (SIGTERM — успеет сохраниться); потом — exited
     // пауза программе, которая её понимает (naomi-game: окно свернули): SIGUSR1 — встать, SIGUSR2 — дальше
     Q_INVOKABLE void pause(qint64 pid, bool on);
@@ -56,6 +59,8 @@ public:
     // активно, пока у него этот фокус) — поле теряет фокус, курсор не мигает, ничего не рисуется.
     // Вернуть фокус — ShellSurfaceItem.takeFocus() в QML.
     Q_INVOKABLE void releaseFocus();
+    // «назад» программе без своего жеста (Telegram): Escape клавиатурой Wayland в её окно
+    Q_INVOKABLE void sendEscape(QObject *surface);
     // Заморозить или оттаять программы стола ядром (cgroup.freeze). Нет своей подгруппы (служба без Delegate=yes,
     // оболочка не службой) — ничего (в журнал — один раз, при запуске).
     void freezeDesk(bool on);

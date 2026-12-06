@@ -7,6 +7,7 @@
 #include "camera_device.h"
 #include "code_pin.h"
 #include "dev_screenshot.h"
+#include "notify_server.h"
 #include "dev_trace.h"
 #include "display_stats.h"
 #include "gallery_store.h"
@@ -29,6 +30,7 @@
 #include <QDBusPendingCall>
 #include <QDBusServiceWatcher>
 #include <QFont>
+#include <QFile>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -79,6 +81,16 @@ int main(int argc, char **argv)
         QtWebEngineQuick::initialize();
     }
 #endif
+    if (!qEnvironmentVariableIsSet("QT_QPA_EGLFS_KMS_CONFIG")) {
+        // eglfs_kms берёт режим панели только из этого файла: «WxH@Гц» выбирает 60, 90 или 120 из режимов DSI
+        QFile kms(qEnvironmentVariable("XDG_RUNTIME_DIR", "/tmp") + "/naomi-kms.json");
+        if (kms.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            kms.write(QStringLiteral("{\"outputs\": [{\"name\": \"DSI1\", \"mode\": \"1080x2400@%1\"}]}\n")
+                          .arg(DisplayStats::savedPanelHz()).toUtf8());
+            kms.close();
+            qputenv("QT_QPA_EGLFS_KMS_CONFIG", kms.fileName().toUtf8());
+        }
+    }
     QGuiApplication app(argc, argv);
     app.setApplicationName("naomi-shell");
     pinCodeStart();
@@ -130,6 +142,8 @@ int main(int argc, char **argv)
     QObject::connect(&power, &Power::dozingChanged, &app, onScreen);
 
     Spell spell;
+    NotifyServer notify;
+    notify.start();
     QQmlApplicationEngine engine;
     phone.setEngine(&engine);
     engine.addImportPath(app.applicationDirPath() + "/../qml");
@@ -137,6 +151,7 @@ int main(int argc, char **argv)
     ctx->setContextProperty("naomiDisplay", &stats);
     ctx->setContextProperty("naomiPower", &power);
     ctx->setContextProperty("naomiPhone", &phone);
+    ctx->setContextProperty("naomiNotify", &notify);
     ctx->setContextProperty("naomiSystem", &system);
     ctx->setContextProperty("naomiApps", &apps);
     ctx->setContextProperty("naomiAndroid", &android);

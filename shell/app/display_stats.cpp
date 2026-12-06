@@ -45,6 +45,20 @@ int DisplayStats::savedRenderWidth()
     return QSettings("naomi", "shell").value("display/render", 1080).toInt();
 }
 
+int DisplayStats::savedPanelHz()
+{
+    const int hz = QSettings("naomi", "shell").value("display/hz", 120).toInt();
+    return hz == 60 || hz == 90 ? hz : 120;
+}
+
+void DisplayStats::setPanelHz(int hz)
+{
+    if ((hz != 60 && hz != 90 && hz != 120) || hz == savedPanelHz())
+        return;
+    QSettings("naomi", "shell").setValue("display/hz", hz);
+    emit restartRequested();
+}
+
 void DisplayStats::setRenderWidth(int width)
 {
     if (width != 720 && width != 1080)

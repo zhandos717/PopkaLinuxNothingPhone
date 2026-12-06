@@ -21,7 +21,7 @@ Item {
     readonly property real charge: Math.max(0, Math.min(1, naomiPhone.battery.percent / 100))
 
     Text {
-        x: 54                       // правее глазка камеры
+        x: 72                       // правее глазка камеры (центр 42,9, радиус кольца 13,5 — подогнано на телефоне)
         anchors.verticalCenter: parent.verticalCenter
         text: Qt.formatTime(bar.now, "HH:mm")
         font.family: Theme.soft

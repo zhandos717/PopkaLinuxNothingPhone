@@ -1,6 +1,6 @@
-// «Настройки» → Экран: яркость и автояркость, гашение экрана, AOD. Частота и разрешение на Nothing Phone (1) —
-// справкой: своего драйвера экрана здесь нет (naomiDisplay.renderSize пустой), оболочка их не переключает, панель
-// идёт на 120 Гц. Выбор разрешения 720p / 1080p показывается только там, где драйвер есть (Pixel).
+// «Настройки» → Экран: яркость и автояркость, гашение экрана, AOD. На Nothing Phone (1) своего драйвера экрана нет
+// (naomiDisplay.renderSize пустой): частоту 60 / 90 / 120 Гц выбирает eglfs_kms при запуске оболочки, разрешение —
+// справкой. Выбор разрешения 720p / 1080p показывается только там, где драйвер есть (Pixel).
 // С AOD гашение уводит в AOD — та же полоса называется «AOD через»; это и автоблокировка.
 import QtQuick
 import Naomi.Ui
@@ -36,6 +36,14 @@ SetPage {
         options: ["720p", "1080p"]
         current: page.full ? 1 : 0
         onPicked: (i) => { if ((i === 1) !== page.full) naomiDisplay.setRenderWidth(i === 1 ? 1080 : 720) }
+    }
+    SetChoice {   // режим панели для eglfs_kms; смена — перезапуск оболочки (≈ 2 с)
+        visible: !page.driver
+        title: Lang.t("Частота", "Refresh rate")
+        note: Lang.t("смена перезапустит оболочку", "changing it restarts the shell")
+        options: Lang.en ? ["60 Hz", "90 Hz", "120 Hz"] : ["60 Гц", "90 Гц", "120 Гц"]
+        current: [60, 90, 120].indexOf(naomiDisplay.panelHz)
+        onPicked: (i) => naomiDisplay.setPanelHz([60, 90, 120][i])
     }
     SetInfo {
         visible: !page.driver
